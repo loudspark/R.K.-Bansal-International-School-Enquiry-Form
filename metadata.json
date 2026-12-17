@@ -1,0 +1,6 @@
+{
+  "name": "R.K. Bansal International School — Enquiry Form",
+  "description": "Digital admission enquiry form for R.K. Bansal International School (Academic Year 2027-28) with direct Google Sheets synchronization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
