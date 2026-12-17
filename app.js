@@ -614,19 +614,24 @@ async function submitToGoogleSheet(payload) {
 function attachEventListeners() {
   document.querySelectorAll('[data-uppercase="true"]').forEach((el) => {
     el.addEventListener('input', () => {
-      const start = el.selectionStart;
-      const end = el.selectionEnd;
-      el.value = el.value.toUpperCase();
-      if (typeof start === 'number' && typeof end === 'number') {
-        el.setSelectionRange(start, end);
-      }
       if (el.id) setFieldError(el.id, '');
+    });
+    el.addEventListener('blur', () => {
+      const upper = el.value.toUpperCase();
+      if (el.value !== upper) {
+        el.value = upper;
+      }
     });
   });
 
   [fatherMobileInput, fatherWhatsAppInput].forEach((inputEl) => {
-    inputEl.addEventListener('input', () => {
-      inputEl.value = inputEl.value.replace(/[^\d+\-\s]/g, '').slice(0, 16);
+    inputEl.addEventListener('input', (e) => {
+      if (!e.isComposing) {
+        const cleaned = inputEl.value.replace(/[^\d+\-\s]/g, '').slice(0, 16);
+        if (cleaned !== inputEl.value) {
+          inputEl.value = cleaned;
+        }
+      }
       const mobileVal = fatherMobileInput.value.trim();
       const waVal = fatherWhatsAppInput.value.trim();
       if (mobileVal && waVal !== mobileVal) {
