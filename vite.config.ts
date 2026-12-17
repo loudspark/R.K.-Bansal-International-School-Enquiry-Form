@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    base: './',
     plugins: [
       react(),
       tailwindcss(),
@@ -24,6 +25,11 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          const firebaseConfigSrc = path.resolve(__dirname, 'firebase-applet-config.json');
+          const firebaseConfigDist = path.resolve(distDir, 'firebase-applet-config.json');
+          if (fs.existsSync(distDir) && fs.existsSync(firebaseConfigSrc)) {
+            fs.copyFileSync(firebaseConfigSrc, firebaseConfigDist);
           }
         },
       },
