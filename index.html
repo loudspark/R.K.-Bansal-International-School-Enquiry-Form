@@ -6,7 +6,7 @@
     <title>R.K. Bansal International School — Enquiry Form (2027-28)</title>
     <meta
       name="description"
-      content="Official admission enquiry form for R.K. Bansal International School, Ujjain (Academic Year 2027-28) connected to Google Sheets."
+      content="Official admission enquiry form for R.K. Bansal International School, Ujjain (Academic Year 2027-28)."
     />
     <meta property="og:title" content="R.K. Bansal International School — Enquiry Form" />
     <meta
@@ -24,78 +24,8 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <!-- Loading Screen -->
-    <div id="loading-screen" class="center-screen">
-      <div class="spinner" aria-hidden="true"></div>
-      <p class="muted-label">Loading R.K. Bansal International School Enquiry Form...</p>
-    </div>
-
-    <!-- Signed-Out / Owner Google Setup Screen -->
-    <section id="auth-screen" class="center-screen hidden">
-      <div class="paper-card auth-card">
-        <div class="auth-header">
-          <div class="crest-slot" data-crest="large"></div>
-          <div>
-            <h1 class="auth-school-title">R.K. BANSAL INTERNATIONAL SCHOOL</h1>
-            <p class="script-tagline">An Ocean of Knowledge</p>
-            <p class="auth-campus">
-              Campus: Near Mangalnath Temple, Kamed, Nagda-Unhel Bypass, Ujjain · Ph: 9575529777
-            </p>
-          </div>
-        </div>
-
-        <div class="auth-body">
-          <h2 class="auth-heading">Owner Setup: Connect School Gmail &amp; Google Sheets</h2>
-          <p class="auth-copy">
-            Sign in with your owner Google account to connect this
-            <strong>Enquiry Form (Academic Year 2027-28)</strong> to your private Google Sheet.
-            Once connected, parents see only the admission form and welcome screen—your Google
-            Sheet and saved enquiries remain accessible only to you.
-          </p>
-
-          <div id="auth-notice" class="alert-box hidden" role="alert"></div>
-
-          <div class="auth-action">
-            <button id="google-signin-btn" type="button" class="gsi-material-button">
-              <span class="gsi-material-button-content-wrapper">
-                <span class="gsi-material-button-icon" aria-hidden="true">
-                  <svg viewBox="0 0 48 48" style="display: block">
-                    <path
-                      fill="#EA4335"
-                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                    ></path>
-                    <path
-                      fill="#4285F4"
-                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                    ></path>
-                    <path
-                      fill="#FBBC05"
-                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                    ></path>
-                    <path
-                      fill="#34A853"
-                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                    ></path>
-                    <path fill="none" d="M0 0h48v48H0z"></path>
-                  </svg>
-                </span>
-                <span id="google-signin-label" class="gsi-material-button-contents">
-                  Sign in with Google
-                </span>
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <div class="auth-footer">
-          <span>Academic Year 2027-28</span>
-          <span>www.rkbansalinternationalschool.com</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- Parent-Facing Enquiry Form View -->
-    <div id="parent-view" class="page-shell hidden">
+    <!-- Parent-Facing Enquiry Form View (Opens directly with zero login!) -->
+    <div id="parent-view" class="page-shell">
       <main class="main-pad">
         <!-- Form Card -->
         <form id="enquiry-form" class="paper-card form-paper print-sheet" novalidate>
@@ -184,9 +114,6 @@
           <!-- Submit Error Banner (only visible if an error occurs) -->
           <div id="form-error-banner" class="alert-box alert-row hidden" role="alert">
             <span id="form-error-text"></span>
-            <button id="reconnect-btn" type="button" class="btn-danger-sm hidden">
-              Reconnect
-            </button>
           </div>
 
           <!-- Form Fields -->
@@ -449,7 +376,6 @@
             <button id="lock-back-btn" type="button" class="btn-primary-sm">
               Lock &amp; Back to Form
             </button>
-            <button id="signout-btn" type="button" class="btn-secondary-sm">Sign Out</button>
           </div>
         </div>
       </header>
@@ -457,13 +383,11 @@
       <div class="owner-ribbon no-print">
         <div class="owner-ribbon-inner">
           <div class="ribbon-info">
-            <span>Owner Gmail: <strong id="owner-email-label"></strong></span>
-            <span aria-hidden="true">·</span>
-            <span id="owner-sheet-status">Connecting Google Sheet...</span>
+            <span id="owner-sheet-status">Google Sheet Connection</span>
           </div>
           <div class="ribbon-links">
             <button id="open-sheet-settings-btn" type="button" class="text-link-btn">
-              Sheet Settings
+              Connect Google Sheet
             </button>
             <button id="print-blank-btn" type="button" class="text-link-btn">
               Print Blank Form
@@ -481,7 +405,7 @@
         </div>
       </div>
 
-      <div id="owner-setup-error" class="owner-error-wrap hidden"></div>
+      <div id="owner-setup-warning" class="owner-error-wrap hidden"></div>
 
       <main class="main-pad">
         <div class="records-card">
@@ -489,7 +413,7 @@
             <div>
               <h2 id="records-count-heading" class="records-title">Saved Enquiries (0)</h2>
               <p class="records-subtitle">
-                Live records synced from <strong id="records-sheet-name">Google Sheets</strong>
+                Records stored in your connected Google Sheet
               </p>
             </div>
             <div class="records-controls">
@@ -556,18 +480,15 @@
             />
           </div>
 
-          <div class="modal-actions-split">
-            <button id="forgot-pin-btn" type="button" class="text-link-btn">Forgot PIN?</button>
-            <div class="modal-actions">
-              <button id="cancel-pin-btn" type="button" class="btn-secondary-sm">Cancel</button>
-              <button id="submit-pin-btn" type="submit" class="btn-primary-sm">Unlock</button>
-            </div>
+          <div class="modal-actions">
+            <button id="cancel-pin-btn" type="button" class="btn-secondary-sm">Cancel</button>
+            <button id="submit-pin-btn" type="submit" class="btn-primary-sm">Unlock</button>
           </div>
         </form>
       </div>
     </div>
 
-    <!-- Sheet Settings Modal -->
+    <!-- Owner Google Sheet Setup Modal -->
     <div
       id="sheet-modal"
       class="modal-backdrop hidden"
@@ -575,78 +496,79 @@
       aria-modal="true"
       aria-labelledby="sheet-modal-title"
     >
-      <div class="modal-box">
+      <div class="modal-box modal-lg">
         <div class="modal-header">
-          <h2 id="sheet-modal-title" class="modal-title">Google Sheet Connection</h2>
+          <h2 id="sheet-modal-title" class="modal-title">
+            Connect Your Google Sheet (No Parent Login Required)
+          </h2>
           <button id="close-sheet-modal" type="button" class="icon-close-btn" aria-label="Close">
             ×
           </button>
         </div>
         <div class="modal-body">
           <p class="modal-desc">
-            Signed in as <strong id="sheet-modal-email"></strong>. Every submitted enquiry is
-            saved directly to the spreadsheet below.
+            So that any parent opening your link on their phone can submit directly into your
+            private Google Sheet without seeing "Sign in with Google", connect your Google Sheet
+            using a free Google Apps Script Web App URL:
           </p>
 
-          <div id="active-sheet-box" class="active-sheet-box hidden">
-            <div>
-              <p class="active-sheet-label">Active Spreadsheet</p>
-              <p id="active-sheet-title" class="active-sheet-name"></p>
-              <p id="active-sheet-tab" class="active-sheet-tab"></p>
-            </div>
-            <a
-              id="active-sheet-open-link"
-              href="#"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="btn-primary-sm"
-            >
-              Open
-            </a>
+          <ol class="setup-steps">
+            <li>
+              Open your Google Sheet in your Gmail (<strong>kunalkanojiya471377@gmail.com</strong>)
+              and click <strong>Extensions → Apps Script</strong>.
+            </li>
+            <li>
+              Click <strong>Copy Script Code</strong> below, paste it into Apps Script (replacing
+              existing code), and click <strong>Save</strong>.
+            </li>
+            <li>
+              Click <strong>Deploy → New deployment → Select type: Web app</strong>.<br />
+              Set <strong>Execute as: Me</strong> and <strong>Who has access: Anyone</strong>, then
+              click <strong>Deploy</strong> and copy the <strong>Web app URL</strong>.
+            </li>
+            <li>
+              Paste the Web app URL below to test on this device, and put that same URL into
+              <code>SHEET_WEBAPP_URL</code> at line 1 of <code>app.js</code> before pushing to
+              GitHub so it works on all parent phones.
+            </li>
+          </ol>
+
+          <div class="script-copy-row">
+            <button id="copy-apps-script-btn" type="button" class="btn-secondary-sm">
+              Copy Apps Script Code
+            </button>
+            <span id="copy-script-feedback" class="copy-feedback hidden">Copied!</span>
           </div>
 
           <div id="sheet-modal-error" class="alert-box hidden"></div>
 
-          <div id="sheet-confirm-box" class="confirm-box hidden">
-            <p class="confirm-title">Confirm Spreadsheet Change</p>
-            <p id="sheet-confirm-text" class="confirm-copy"></p>
-            <div class="modal-actions">
-              <button id="sheet-confirm-cancel" type="button" class="btn-secondary-sm">
-                Cancel
-              </button>
-              <button id="sheet-confirm-ok" type="button" class="btn-primary-sm">Confirm</button>
+          <form id="webhook-form" class="link-sheet-form" style="margin-top: 14px">
+            <label for="webhook-url-input" class="input-label">Google Apps Script Web App URL</label>
+            <div class="inline-form-row">
+              <input
+                id="webhook-url-input"
+                type="url"
+                placeholder="https://script.google.com/macros/s/.../exec"
+                class="text-input"
+              />
+              <button type="submit" class="btn-primary-sm">Save URL</button>
             </div>
-          </div>
+          </form>
 
-          <div id="sheet-controls-box">
-            <form id="link-sheet-form" class="link-sheet-form">
-              <label for="sheet-url-input" class="input-label">Connect an Existing Google Sheet</label>
-              <p class="helper-copy">
-                Paste the full Google Sheets link or ID from your Google Drive.
-              </p>
-              <div class="inline-form-row">
-                <input
-                  id="sheet-url-input"
-                  type="text"
-                  placeholder="https://docs.google.com/spreadsheets/d/..."
-                  class="text-input"
-                />
-                <button type="submit" class="btn-primary-sm">Connect Sheet</button>
-              </div>
-            </form>
-
-            <div class="create-sheet-row">
-              <div>
-                <p class="input-label" style="margin-bottom: 2px">Start a fresh 2027-28 sheet</p>
-                <p class="helper-copy" style="margin-bottom: 0">
-                  Creates a formatted Google Sheet in your Drive automatically.
-                </p>
-              </div>
-              <button id="create-new-sheet-btn" type="button" class="btn-secondary-sm">
-                Create New Sheet
-              </button>
+          <form id="sheet-link-save-form" class="link-sheet-form" style="margin-top: 14px">
+            <label for="owner-sheet-url-input" class="input-label">
+              Your Google Sheet Link (Optional — quick shortcut for Owner Panel)
+            </label>
+            <div class="inline-form-row">
+              <input
+                id="owner-sheet-url-input"
+                type="url"
+                placeholder="https://docs.google.com/spreadsheets/d/..."
+                class="text-input"
+              />
+              <button type="submit" class="btn-secondary-sm">Save Link</button>
             </div>
-          </div>
+          </form>
         </div>
       </div>
     </div>

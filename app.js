@@ -1,14 +1,10 @@
-const FIREBASE_SDK_BASE = 'https://www.gstatic.com/firebasejs/11.6.0';
-const SCOPES = [
-  'https://www.googleapis.com/auth/spreadsheets',
-  'https://www.googleapis.com/auth/drive.file',
-];
+// Paste your deployed Google Apps Script Web App URL here before pushing to GitHub
+// so every parent opening the link can submit directly into your Google Sheet without signing in:
+const SHEET_WEBAPP_URL =
+  'https://script.google.com/macros/s/AKfycbzBTxYFEMjsuE5dmlJpfxJrPu5uCM-kmADo8tFO2S1vbu2WUK1IBn3H2WG4-2KqY4rU/exec';
+const OWNER_GOOGLE_SHEET_URL = '';
 
-const DEFAULT_SPREADSHEET_TITLE =
-  'R.K. Bansal International School - Enquiries 2027-28';
-const DEFAULT_TAB_TITLE = 'Enquiries 2027-28';
-
-const SHEET_HEADERS = [
+const DEFAULT_HEADERS = [
   'Academic Year',
   'Date',
   'Time',
@@ -25,35 +21,99 @@ const SHEET_HEADERS = [
   'Current School',
 ];
 
-// State (access token stored strictly in memory)
-let auth = null;
-let provider = null;
-let firebaseAuthLib = null;
-let isSigningIn = false;
-let cachedAccessToken = null;
-let currentUser = null;
-let connectedSheet = null;
+const STORAGE_KEYS = {
+  webhookUrl: 'rkbis_sheet_webapp_url',
+  sheetUrl: 'rkbis_owner_sheet_url',
+  ownerPin: 'rkbis_owner_pin_v1',
+  localBackup: 'rkbis_local_enquiries_v1',
+};
+
+const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheets()[0];
+    var data = JSON.parse(e.postData.contents);
+
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow([
+        'Academic Year',
+        'Date',
+        'Time',
+        'Student Name',
+        'Gender',
+        'Enquiry for Class',
+        'Date of Birth',
+        "Father's / Guardian's Name",
+        "Father's Occupation",
+        "Father's Mobile No.",
+        "Father's WhatsApp No.",
+        "Mother's / Guardian's Name",
+        'Address',
+        'Current School'
+      ]);
+      sheet.setFrozenRows(1);
+    }
+
+    sheet.appendRow([
+      data.academicYear || '2027-28',
+      data.submissionDate || '',
+      data.submissionTime || '',
+      data.studentName || '',
+      data.gender || '',
+      data.enquiryForClass || '',
+      data.dateOfBirth || '',
+      data.fatherName || '',
+      data.fatherOccupation || '',
+      data.fatherMobile || '',
+      data.fatherWhatsApp || '',
+      data.motherName || '',
+      data.address || '',
+      data.currentSchool || ''
+    ]);
+
+    return ContentService
+      .createTextOutput(JSON.stringify({ status: 'ok' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ status: 'error', message: err.toString() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function doGet() {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = ss.getSheets()[0];
+    var lastRow = sheet.getLastRow();
+    if (lastRow < 2) {
+      return ContentService
+        .createTextOutput(JSON.stringify({ status: 'ok', rows: [] }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    var values = sheet.getRange(2, 1, lastRow - 1, 14).getDisplayValues();
+    return ContentService
+      .createTextOutput(JSON.stringify({ status: 'ok', rows: values }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ status: 'error', message: err.toString() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}`;
+
 let isOwnerUnlocked = false;
 let savedRows = [];
-let pendingSheetAction = null;
-let needsReconnect = false;
 
 // DOM Elements
-const loadingScreen = document.getElementById('loading-screen');
-const authScreen = document.getElementById('auth-screen');
 const parentView = document.getElementById('parent-view');
 const ownerView = document.getElementById('owner-view');
-
-const authNotice = document.getElementById('auth-notice');
-const googleSigninBtn = document.getElementById('google-signin-btn');
-const googleSigninLabel = document.getElementById('google-signin-label');
 
 const enquiryForm = document.getElementById('enquiry-form');
 const welcomeCard = document.getElementById('welcome-card');
 const liveDatetimeEl = document.getElementById('live-datetime');
 const formErrorBanner = document.getElementById('form-error-banner');
 const formErrorText = document.getElementById('form-error-text');
-const reconnectBtn = document.getElementById('reconnect-btn');
 const submitFormBtn = document.getElementById('submit-form-btn');
 const resetFormBtn = document.getElementById('reset-form-btn');
 const fillAnotherBtn = document.getElementById('fill-another-btn');
@@ -64,16 +124,13 @@ const copyMobileBtn = document.getElementById('copy-mobile-btn');
 
 const openOwnerBtn = document.getElementById('open-owner-btn');
 const lockBackBtn = document.getElementById('lock-back-btn');
-const signoutBtn = document.getElementById('signout-btn');
-const ownerEmailLabel = document.getElementById('owner-email-label');
 const ownerSheetStatus = document.getElementById('owner-sheet-status');
 const openGoogleSheetLink = document.getElementById('open-google-sheet-link');
 const openSheetSettingsBtn = document.getElementById('open-sheet-settings-btn');
 const printBlankBtn = document.getElementById('print-blank-btn');
-const ownerSetupError = document.getElementById('owner-setup-error');
+const ownerSetupWarning = document.getElementById('owner-setup-warning');
 
 const recordsCountHeading = document.getElementById('records-count-heading');
-const recordsSheetName = document.getElementById('records-sheet-name');
 const recordsSearchInput = document.getElementById('records-search');
 const refreshRecordsBtn = document.getElementById('refresh-records-btn');
 const exportCsvBtn = document.getElementById('export-csv-btn');
@@ -89,27 +146,52 @@ const ownerPinInput = document.getElementById('owner-pin-input');
 const confirmPinGroup = document.getElementById('confirm-pin-group');
 const ownerPinConfirm = document.getElementById('owner-pin-confirm');
 const pinError = document.getElementById('pin-error');
-const forgotPinBtn = document.getElementById('forgot-pin-btn');
 const submitPinBtn = document.getElementById('submit-pin-btn');
 const closePinModalBtn = document.getElementById('close-pin-modal');
 const cancelPinBtn = document.getElementById('cancel-pin-btn');
 
 const sheetModal = document.getElementById('sheet-modal');
 const closeSheetModalBtn = document.getElementById('close-sheet-modal');
-const sheetModalEmail = document.getElementById('sheet-modal-email');
-const activeSheetBox = document.getElementById('active-sheet-box');
-const activeSheetTitle = document.getElementById('active-sheet-title');
-const activeSheetTab = document.getElementById('active-sheet-tab');
-const activeSheetOpenLink = document.getElementById('active-sheet-open-link');
+const copyAppsScriptBtn = document.getElementById('copy-apps-script-btn');
+const copyScriptFeedback = document.getElementById('copy-script-feedback');
 const sheetModalError = document.getElementById('sheet-modal-error');
-const sheetConfirmBox = document.getElementById('sheet-confirm-box');
-const sheetConfirmText = document.getElementById('sheet-confirm-text');
-const sheetConfirmCancel = document.getElementById('sheet-confirm-cancel');
-const sheetConfirmOk = document.getElementById('sheet-confirm-ok');
-const sheetControlsBox = document.getElementById('sheet-controls-box');
-const linkSheetForm = document.getElementById('link-sheet-form');
-const sheetUrlInput = document.getElementById('sheet-url-input');
-const createNewSheetBtn = document.getElementById('create-new-sheet-btn');
+const webhookForm = document.getElementById('webhook-form');
+const webhookUrlInput = document.getElementById('webhook-url-input');
+const sheetLinkSaveForm = document.getElementById('sheet-link-save-form');
+const ownerSheetUrlInput = document.getElementById('owner-sheet-url-input');
+
+function getActiveWebhookUrl() {
+  return (
+    SHEET_WEBAPP_URL.trim() ||
+    (window.localStorage.getItem(STORAGE_KEYS.webhookUrl) || '').trim()
+  );
+}
+
+function getActiveSheetUrl() {
+  return (
+    OWNER_GOOGLE_SHEET_URL.trim() ||
+    (window.localStorage.getItem(STORAGE_KEYS.sheetUrl) || '').trim()
+  );
+}
+
+function getLocalBackups() {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.localBackup);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalBackup(payload) {
+  try {
+    const existing = getLocalBackups();
+    existing.push(payload);
+    window.localStorage.setItem(STORAGE_KEYS.localBackup, JSON.stringify(existing));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function renderSchoolCrests() {
   const crestSvg = `
@@ -184,398 +266,69 @@ function formatDobForSheet(isoDate) {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
-function getSheetStorageKey(email) {
-  return `rkbis_sheet_id_${(email || 'default').toLowerCase()}`;
-}
-
-function getOwnerPinStorageKey(email) {
-  return `rkbis_owner_pin_${(email || 'default').toLowerCase()}`;
-}
-
-function showView(view) {
-  loadingScreen.classList.add('hidden');
-  authScreen.classList.add('hidden');
-  parentView.classList.add('hidden');
-  ownerView.classList.add('hidden');
-
-  if (view === 'loading') loadingScreen.classList.remove('hidden');
-  if (view === 'auth') authScreen.classList.remove('hidden');
-  if (view === 'parent') parentView.classList.remove('hidden');
-  if (view === 'owner') ownerView.classList.remove('hidden');
-}
-
-class WorkspaceAuthError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = 'WorkspaceAuthError';
-  }
-}
-
-async function googleFetch(url, accessToken, init = {}) {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-      ...(init.headers || {}),
-    },
-  });
-
-  if (res.status === 401) {
-    throw new WorkspaceAuthError(
-      'Session timed out. Please ask school desk staff to reconnect.'
-    );
-  }
-
-  if (!res.ok) {
-    let message = `Google API request failed (${res.status})`;
-    try {
-      const body = await res.json();
-      if (body && body.error && body.error.message) {
-        message = body.error.message;
-      }
-    } catch {
-      // ignore json parse failure
-    }
-    throw new Error(message);
-  }
-
-  return res.json();
-}
-
-function extractSpreadsheetId(input) {
-  const trimmed = (input || '').trim();
-  if (!trimmed) return null;
-  const match = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-  if (match && match[1]) return match[1];
-  if (/^[a-zA-Z0-9-_]{20,}$/.test(trimmed)) return trimmed;
-  return null;
-}
-
-async function getSpreadsheetMetadata(accessToken, spreadsheetId) {
-  const data = await googleFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(sheetId,title)`,
-    accessToken
-  );
-  const firstSheetTitle =
-    (data.sheets && data.sheets[0] && data.sheets[0].properties && data.sheets[0].properties.title) ||
-    'Sheet1';
-  return {
-    spreadsheetId: data.spreadsheetId,
-    title: (data.properties && data.properties.title) || 'Connected Spreadsheet',
-    sheetTitle: firstSheetTitle,
-    spreadsheetUrl:
-      data.spreadsheetUrl ||
-      `https://docs.google.com/spreadsheets/d/${data.spreadsheetId}/edit`,
-  };
-}
-
-async function findExistingEnquirySheet(accessToken) {
-  const query = encodeURIComponent(
-    `name = '${DEFAULT_SPREADSHEET_TITLE}' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`
-  );
-  const data = await googleFetch(
-    `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name)&orderBy=modifiedTime desc&pageSize=1`,
-    accessToken
-  );
-  const file = data.files && data.files[0];
-  if (!file || !file.id) return null;
-  return getSpreadsheetMetadata(accessToken, file.id);
-}
-
-async function createEnquirySheet(accessToken) {
-  const created = await googleFetch(
-    'https://sheets.googleapis.com/v4/spreadsheets',
-    accessToken,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        properties: { title: DEFAULT_SPREADSHEET_TITLE },
-        sheets: [
-          {
-            properties: {
-              title: DEFAULT_TAB_TITLE,
-              gridProperties: { frozenRowCount: 1 },
-            },
-          },
-        ],
-      }),
-    }
-  );
-
-  const spreadsheetId = created.spreadsheetId;
-  const sheetId =
-    (created.sheets && created.sheets[0] && created.sheets[0].properties && created.sheets[0].properties.sheetId) ||
-    0;
-  const sheetTitle =
-    (created.sheets && created.sheets[0] && created.sheets[0].properties && created.sheets[0].properties.title) ||
-    DEFAULT_TAB_TITLE;
-
-  await googleFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-      `${sheetTitle}!A1:N1`
-    )}?valueInputOption=RAW`,
-    accessToken,
-    {
-      method: 'PUT',
-      body: JSON.stringify({
-        range: `${sheetTitle}!A1:N1`,
-        values: [SHEET_HEADERS],
-      }),
-    }
-  );
-
-  await googleFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
-    accessToken,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        requests: [
-          {
-            repeatCell: {
-              range: {
-                sheetId,
-                startRowIndex: 0,
-                endRowIndex: 1,
-                startColumnIndex: 0,
-                endColumnIndex: SHEET_HEADERS.length,
-              },
-              cell: {
-                userEnteredFormat: {
-                  backgroundColor: { red: 0.12, green: 0.11, blue: 0.1 },
-                  textFormat: {
-                    foregroundColor: { red: 1, green: 1, blue: 1 },
-                    bold: true,
-                    fontSize: 10,
-                  },
-                  horizontalAlignment: 'LEFT',
-                  verticalAlignment: 'MIDDLE',
-                },
-              },
-              fields:
-                'userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment)',
-            },
-          },
-          {
-            updateDimensionProperties: {
-              range: { sheetId, dimension: 'ROWS', startIndex: 0, endIndex: 1 },
-              properties: { pixelSize: 36 },
-              fields: 'pixelSize',
-            },
-          },
-          {
-            autoResizeDimensions: {
-              dimensions: {
-                sheetId,
-                dimension: 'COLUMNS',
-                startIndex: 0,
-                endIndex: SHEET_HEADERS.length,
-              },
-            },
-          },
-        ],
-      }),
-    }
-  );
-
-  return {
-    spreadsheetId,
-    title: (created.properties && created.properties.title) || DEFAULT_SPREADSHEET_TITLE,
-    sheetTitle,
-    spreadsheetUrl:
-      created.spreadsheetUrl ||
-      `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-  };
-}
-
-async function checkFirstRowIsEmpty(accessToken, spreadsheetId, sheetTitle) {
-  const data = await googleFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-      `${sheetTitle}!A1:N1`
-    )}`,
-    accessToken
-  );
-  const row = data.values && data.values[0];
-  return !row || row.every((cell) => !String(cell).trim());
-}
-
-async function writeHeaderRow(accessToken, spreadsheetId, sheetTitle) {
-  await googleFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-      `${sheetTitle}!A1:N1`
-    )}?valueInputOption=RAW`,
-    accessToken,
-    {
-      method: 'PUT',
-      body: JSON.stringify({
-        range: `${sheetTitle}!A1:N1`,
-        values: [SHEET_HEADERS],
-      }),
-    }
-  );
-}
-
-async function appendEnquiryRow(accessToken, sheet, payload) {
-  const row = [
-    payload.academicYear,
-    payload.submissionDate,
-    payload.submissionTime,
-    payload.studentName,
-    payload.gender,
-    payload.enquiryForClass,
-    payload.dateOfBirth,
-    payload.fatherName,
-    payload.fatherOccupation,
-    payload.fatherMobile,
-    payload.fatherWhatsApp,
-    payload.motherName,
-    payload.address,
-    payload.currentSchool,
-  ];
-
-  await googleFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${
-      sheet.spreadsheetId
-    }/values/${encodeURIComponent(
-      `${sheet.sheetTitle}!A1`
-    )}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
-    accessToken,
-    {
-      method: 'POST',
-      body: JSON.stringify({ values: [row] }),
-    }
-  );
-}
-
-async function fetchEnquiryRows(accessToken, sheet) {
-  const data = await googleFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${
-      sheet.spreadsheetId
-    }/values/${encodeURIComponent(`${sheet.sheetTitle}!A2:N500`)}`,
-    accessToken
-  );
-
-  const values = data.values || [];
-  return values
-    .map((cols, idx) => ({
-      rowIndex: idx + 2,
-      academicYear: cols[0] || '',
-      submissionDate: cols[1] || '',
-      submissionTime: cols[2] || '',
-      studentName: cols[3] || '',
-      gender: cols[4] || '',
-      enquiryForClass: cols[5] || '',
-      dateOfBirth: cols[6] || '',
-      fatherName: cols[7] || '',
-      fatherOccupation: cols[8] || '',
-      fatherMobile: cols[9] || '',
-      fatherWhatsApp: cols[10] || '',
-      motherName: cols[11] || '',
-      address: cols[12] || '',
-      currentSchool: cols[13] || '',
-    }))
-    .filter((r) => r.studentName || r.fatherName || r.motherName)
-    .reverse();
-}
-
-function updateOwnerRibbonUI() {
-  ownerEmailLabel.textContent = (currentUser && currentUser.email) || '';
-  sheetModalEmail.textContent = (currentUser && currentUser.email) || 'Google User';
-
-  if (connectedSheet) {
-    ownerSheetStatus.innerHTML = `Sheet: <strong style="color:#1c1a17">${escapeHtml(
-      connectedSheet.title
-    )}</strong>`;
-    openGoogleSheetLink.href = connectedSheet.spreadsheetUrl;
-    openGoogleSheetLink.classList.remove('hidden');
-    recordsSheetName.textContent = connectedSheet.title;
-    activeSheetBox.classList.remove('hidden');
-    activeSheetTitle.textContent = connectedSheet.title;
-    activeSheetTab.textContent = `Tab: ${connectedSheet.sheetTitle}`;
-    activeSheetOpenLink.href = connectedSheet.spreadsheetUrl;
-  } else {
-    ownerSheetStatus.textContent = 'No spreadsheet connected';
-    openGoogleSheetLink.classList.add('hidden');
-    recordsSheetName.textContent = 'Google Sheets';
-    activeSheetBox.classList.add('hidden');
-  }
-}
-
-async function initializeSheetForUser(accessToken, email) {
-  ownerSheetStatus.textContent = 'Connecting Google Sheet...';
-  ownerSetupError.classList.add('hidden');
-
-  try {
-    const storageKey = getSheetStorageKey(email);
-    const savedId = window.localStorage.getItem(storageKey);
-
-    if (savedId) {
-      try {
-        connectedSheet = await getSpreadsheetMetadata(accessToken, savedId);
-        updateOwnerRibbonUI();
-        return;
-      } catch (err) {
-        if (err instanceof WorkspaceAuthError) throw err;
-        window.localStorage.removeItem(storageKey);
-      }
-    }
-
-    const existing = await findExistingEnquirySheet(accessToken);
-    if (existing) {
-      window.localStorage.setItem(storageKey, existing.spreadsheetId);
-      connectedSheet = existing;
-      updateOwnerRibbonUI();
-      return;
-    }
-
-    const created = await createEnquirySheet(accessToken);
-    window.localStorage.setItem(storageKey, created.spreadsheetId);
-    connectedSheet = created;
-    updateOwnerRibbonUI();
-  } catch (err) {
-    if (err instanceof WorkspaceAuthError) {
-      cachedAccessToken = null;
-      needsReconnect = true;
-      showOwnerSetupError(err.message, true);
-    } else {
-      showOwnerSetupError(
-        err instanceof Error ? err.message : 'Could not connect your Google Sheet.',
-        false
-      );
-    }
-    updateOwnerRibbonUI();
-  }
-}
-
-function showOwnerSetupError(message, showReconnect) {
-  ownerSetupError.classList.remove('hidden');
-  ownerSetupError.innerHTML = `
-    <div class="alert-box alert-row" style="margin-bottom:0">
-      <span>${escapeHtml(message)}</span>
-      <button type="button" id="owner-error-action-btn" class="btn-danger-sm">
-        ${showReconnect ? 'Reconnect Google' : 'Link Sheet Manually'}
-      </button>
-    </div>
-  `;
-  const actionBtn = document.getElementById('owner-error-action-btn');
-  if (actionBtn) {
-    actionBtn.addEventListener('click', () => {
-      if (showReconnect) {
-        void handleReconnect();
-      } else {
-        openSheetModal();
-      }
-    });
-  }
-}
-
 function escapeHtml(str) {
   return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function showView(view) {
+  parentView.classList.add('hidden');
+  ownerView.classList.add('hidden');
+  if (view === 'parent') parentView.classList.remove('hidden');
+  if (view === 'owner') ownerView.classList.remove('hidden');
+}
+
+function updateOwnerStatusUI() {
+  const webhookUrl = getActiveWebhookUrl();
+  const sheetUrl = getActiveSheetUrl();
+
+  if (webhookUrl) {
+    ownerSheetStatus.innerHTML =
+      'Google Sheet Sync: <strong style="color:#14532d">Connected (Zero-Login Parent Mode)</strong>';
+    ownerSetupWarning.classList.add('hidden');
+  } else {
+    ownerSheetStatus.innerHTML =
+      'Google Sheet Sync: <strong style="color:#991b1b">Not Connected Yet</strong>';
+    ownerSetupWarning.classList.remove('hidden');
+    ownerSetupWarning.innerHTML = `
+      <div class="warning-box">
+        <span>Connect your Google Sheet Web App URL so all parent enquiries save directly to your sheet on any phone.</span>
+        <button type="button" id="warning-connect-btn" class="btn-primary-sm">Connect Google Sheet</button>
+      </div>
+    `;
+    const btn = document.getElementById('warning-connect-btn');
+    if (btn) btn.addEventListener('click', openSheetModal);
+  }
+
+  if (sheetUrl) {
+    openGoogleSheetLink.href = sheetUrl;
+    openGoogleSheetLink.classList.remove('hidden');
+  } else {
+    openGoogleSheetLink.classList.add('hidden');
+  }
+}
+
+function mapColumnsToRow(cols, idx) {
+  return {
+    rowIndex: idx + 2,
+    academicYear: cols[0] || '',
+    submissionDate: cols[1] || '',
+    submissionTime: cols[2] || '',
+    studentName: cols[3] || '',
+    gender: cols[4] || '',
+    enquiryForClass: cols[5] || '',
+    dateOfBirth: cols[6] || '',
+    fatherName: cols[7] || '',
+    fatherOccupation: cols[8] || '',
+    fatherMobile: cols[9] || '',
+    fatherWhatsApp: cols[10] || '',
+    motherName: cols[11] || '',
+    address: cols[12] || '',
+    currentSchool: cols[13] || '',
+  };
 }
 
 function renderRecordsTable() {
@@ -605,7 +358,7 @@ function renderRecordsTable() {
         }</h3>
         <p>${
           savedRows.length === 0
-            ? 'Submit your first enquiry form and it will appear here and in your Google Sheet.'
+            ? 'Submit an enquiry form and it will appear here and in your Google Sheet.'
             : 'Try searching by a different student name, parent name, or class.'
         }</p>
       </div>
@@ -676,30 +429,37 @@ function renderRecordsTable() {
 }
 
 async function loadSavedRows() {
-  if (!connectedSheet) return;
-  if (!cachedAccessToken) {
-    needsReconnect = true;
-    recordsErrorBox.textContent =
-      'Session expired. Please reconnect your Google account.';
-    recordsErrorBox.classList.remove('hidden');
+  const webhookUrl = getActiveWebhookUrl();
+  recordsErrorBox.classList.add('hidden');
+
+  if (!webhookUrl) {
+    savedRows = getLocalBackups().slice().reverse();
+    renderRecordsTable();
     return;
   }
 
   refreshRecordsBtn.disabled = true;
   refreshRecordsBtn.textContent = 'Loading...';
-  recordsErrorBox.classList.add('hidden');
 
   try {
-    savedRows = await fetchEnquiryRows(cachedAccessToken, connectedSheet);
+    const res = await fetch(webhookUrl, { method: 'GET' });
+    if (!res.ok) throw new Error(`Unable to fetch records (${res.status})`);
+    const data = await res.json();
+    if (data.status === 'error') {
+      throw new Error(data.message || 'Apps Script error');
+    }
+    const rows = Array.isArray(data.rows) ? data.rows : [];
+    savedRows = rows
+      .map(mapColumnsToRow)
+      .filter((r) => r.studentName || r.fatherName || r.motherName)
+      .reverse();
     renderRecordsTable();
   } catch (err) {
-    if (err instanceof WorkspaceAuthError) {
-      cachedAccessToken = null;
-      needsReconnect = true;
-    }
     recordsErrorBox.textContent =
       err instanceof Error ? err.message : 'Unable to load records from Google Sheets.';
     recordsErrorBox.classList.remove('hidden');
+    savedRows = getLocalBackups().slice().reverse();
+    renderRecordsTable();
   } finally {
     refreshRecordsBtn.disabled = false;
     refreshRecordsBtn.textContent = 'Refresh';
@@ -716,7 +476,7 @@ function escapeCsvCell(value) {
 
 function exportCsv() {
   const csvRows = [
-    SHEET_HEADERS.map(escapeCsvCell).join(','),
+    DEFAULT_HEADERS.map(escapeCsvCell).join(','),
     ...savedRows
       .slice()
       .reverse()
@@ -755,41 +515,6 @@ function exportCsv() {
   URL.revokeObjectURL(url);
 }
 
-async function signInWithGooglePopup() {
-  isSigningIn = true;
-  try {
-    const result = await firebaseAuthLib.signInWithPopup(auth, provider);
-    const credential = firebaseAuthLib.GoogleAuthProvider.credentialFromResult(result);
-    if (!credential || !credential.accessToken) {
-      throw new Error('Failed to obtain Google access token.');
-    }
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
-  } finally {
-    isSigningIn = false;
-  }
-}
-
-async function handleReconnect() {
-  try {
-    const res = await signInWithGooglePopup();
-    currentUser = res.user;
-    needsReconnect = false;
-    formErrorBanner.classList.add('hidden');
-    ownerSetupError.classList.add('hidden');
-    if (!connectedSheet) {
-      await initializeSheetForUser(res.accessToken, res.user.email);
-    }
-    if (isOwnerUnlocked) {
-      void loadSavedRows();
-    }
-  } catch {
-    formErrorText.textContent =
-      'Could not refresh Google sign-in. Please allow pop-ups and retry.';
-    formErrorBanner.classList.remove('hidden');
-  }
-}
-
 function setFieldError(fieldId, message) {
   const errEl = document.getElementById(`err-${fieldId}`);
   if (!errEl) return;
@@ -817,9 +542,7 @@ function resetEnquiryForm() {
 }
 
 function openOwnerPinModal() {
-  const pinKey = getOwnerPinStorageKey(currentUser && currentUser.email);
-  const hasPin = Boolean(window.localStorage.getItem(pinKey));
-
+  const hasPin = Boolean(window.localStorage.getItem(STORAGE_KEYS.ownerPin));
   pinError.classList.add('hidden');
   ownerPinInput.value = '';
   ownerPinConfirm.value = '';
@@ -827,19 +550,16 @@ function openOwnerPinModal() {
   if (hasPin) {
     ownerPinTitle.textContent = 'Owner Access';
     ownerPinDesc.textContent =
-      'Enter your Owner PIN to view saved enquiries and access the connected Google Sheet.';
+      'Enter your Owner PIN to view saved enquiries and configure Google Sheet sync.';
     ownerPinLabel.textContent = 'Owner PIN';
     confirmPinGroup.classList.add('hidden');
-    forgotPinBtn.classList.remove('hidden');
     submitPinBtn.textContent = 'Unlock';
   } else {
     ownerPinTitle.textContent = 'Set Owner PIN';
-    ownerPinDesc.textContent = `Create a 4–6 digit Owner PIN for ${
-      (currentUser && currentUser.email) || 'your account'
-    } so parents filling out the form cannot view records or open your Google Sheet.`;
+    ownerPinDesc.textContent =
+      'Create a 4–6 digit Owner PIN so parents filling out the form cannot view records or access your Google Sheet settings.';
     ownerPinLabel.textContent = 'Create PIN (4–6 digits)';
     confirmPinGroup.classList.remove('hidden');
-    forgotPinBtn.classList.add('hidden');
     submitPinBtn.textContent = 'Save & Unlock';
   }
 
@@ -853,10 +573,9 @@ function closeOwnerPinModal() {
 
 function openSheetModal() {
   sheetModalError.classList.add('hidden');
-  sheetConfirmBox.classList.add('hidden');
-  sheetControlsBox.classList.remove('hidden');
-  pendingSheetAction = null;
-  updateOwnerRibbonUI();
+  copyScriptFeedback.classList.add('hidden');
+  webhookUrlInput.value = getActiveWebhookUrl();
+  ownerSheetUrlInput.value = getActiveSheetUrl();
   sheetModal.classList.remove('hidden');
 }
 
@@ -864,8 +583,35 @@ function closeSheetModal() {
   sheetModal.classList.add('hidden');
 }
 
+async function submitToGoogleSheet(payload) {
+  const webhookUrl = getActiveWebhookUrl();
+  saveLocalBackup(payload);
+
+  if (!webhookUrl) {
+    throw new Error(
+      'Google Sheet is not connected yet. Owner: click "Owner Access" at the bottom to connect your Google Sheet URL.'
+    );
+  }
+
+  const res = await fetch(webhookUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Could not save enquiry (${res.status}). Please try again.`);
+  }
+
+  const data = await res.json();
+  if (data && data.status === 'error') {
+    throw new Error(data.message || 'Failed to save enquiry to Google Sheet.');
+  }
+}
+
 function attachEventListeners() {
-  // Uppercase auto-transform & clear validation errors
   document.querySelectorAll('[data-uppercase="true"]').forEach((el) => {
     el.addEventListener('input', () => {
       const start = el.selectionStart;
@@ -878,7 +624,6 @@ function attachEventListeners() {
     });
   });
 
-  // Phone inputs sanitization + "Same" helper button
   [fatherMobileInput, fatherWhatsAppInput].forEach((inputEl) => {
     inputEl.addEventListener('input', () => {
       inputEl.value = inputEl.value.replace(/[^\d+\-\s]/g, '').slice(0, 16);
@@ -897,42 +642,6 @@ function attachEventListeners() {
     copyMobileBtn.classList.add('hidden');
   });
 
-  // Google Sign-In
-  googleSigninBtn.addEventListener('click', async () => {
-    googleSigninBtn.disabled = true;
-    googleSigninLabel.textContent = 'Connecting...';
-    authNotice.classList.add('hidden');
-
-    try {
-      const res = await signInWithGooglePopup();
-      currentUser = res.user;
-      needsReconnect = false;
-      isOwnerUnlocked = false;
-      showView('parent');
-      await initializeSheetForUser(res.accessToken, res.user.email);
-    } catch (err) {
-      const code = err && err.code ? String(err.code) : '';
-      const rawMessage = err instanceof Error ? err.message : '';
-      let message = 'Sign-in was cancelled or failed. Please try again.';
-      if (code === 'auth/unauthorized-domain') {
-        message = `This domain (${window.location.hostname}) is not authorized in Firebase Authentication yet. Add "${window.location.hostname}" under Firebase Console -> Authentication -> Settings -> Authorized domains.`;
-      } else if (code.includes('popup') || rawMessage.includes('popup')) {
-        message =
-          'Sign-in popup was closed or blocked. Please allow pop-ups and try again.';
-      }
-      authNotice.textContent = message;
-      authNotice.classList.remove('hidden');
-    } finally {
-      googleSigninBtn.disabled = false;
-      googleSigninLabel.textContent = 'Sign in with Google';
-    }
-  });
-
-  reconnectBtn.addEventListener('click', () => {
-    void handleReconnect();
-  });
-
-  // Enquiry Form Submit
   enquiryForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     formErrorBanner.classList.add('hidden');
@@ -963,23 +672,6 @@ function attachEventListeners() {
       valid = false;
     }
     if (!valid) return;
-
-    if (!cachedAccessToken) {
-      needsReconnect = true;
-      formErrorText.textContent =
-        'Session timed out. Please ask school desk staff to reconnect.';
-      reconnectBtn.classList.remove('hidden');
-      formErrorBanner.classList.remove('hidden');
-      return;
-    }
-
-    if (!connectedSheet) {
-      formErrorText.textContent =
-        'Storage is not connected yet. Please ask school desk staff to check settings.';
-      reconnectBtn.classList.add('hidden');
-      formErrorBanner.classList.remove('hidden');
-      return;
-    }
 
     const genderInput = enquiryForm.querySelector('input[name="gender"]:checked');
     const { dateStr, timeStr } = formatDateAndTime(new Date());
@@ -1015,24 +707,15 @@ function attachEventListeners() {
     submitFormBtn.textContent = 'Saving...';
 
     try {
-      await appendEnquiryRow(cachedAccessToken, connectedSheet, payload);
+      await submitToGoogleSheet(payload);
       enquiryForm.classList.add('hidden');
       welcomeCard.classList.remove('hidden');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      if (err instanceof WorkspaceAuthError) {
-        cachedAccessToken = null;
-        needsReconnect = true;
-        formErrorText.textContent =
-          'Session timed out. Please ask school desk staff to reconnect.';
-        reconnectBtn.classList.remove('hidden');
-      } else {
-        formErrorText.textContent =
-          err instanceof Error
-            ? err.message
-            : 'Unable to submit enquiry right now. Please try again.';
-        reconnectBtn.classList.add('hidden');
-      }
+      formErrorText.textContent =
+        err instanceof Error
+          ? err.message
+          : 'Unable to submit enquiry right now. Please try again.';
       formErrorBanner.classList.remove('hidden');
     } finally {
       submitFormBtn.disabled = false;
@@ -1058,8 +741,7 @@ function attachEventListeners() {
     e.preventDefault();
     pinError.classList.add('hidden');
 
-    const pinKey = getOwnerPinStorageKey(currentUser && currentUser.email);
-    const hasPin = Boolean(window.localStorage.getItem(pinKey));
+    const hasPin = Boolean(window.localStorage.getItem(STORAGE_KEYS.ownerPin));
     const pin = ownerPinInput.value;
 
     if (!/^\d{4,6}$/.test(pin)) {
@@ -1074,8 +756,8 @@ function attachEventListeners() {
         pinError.classList.remove('hidden');
         return;
       }
-      window.localStorage.setItem(pinKey, pin);
-    } else if (window.localStorage.getItem(pinKey) !== pin) {
+      window.localStorage.setItem(STORAGE_KEYS.ownerPin, pin);
+    } else if (window.localStorage.getItem(STORAGE_KEYS.ownerPin) !== pin) {
       pinError.textContent = 'Incorrect PIN. Please try again.';
       pinError.classList.remove('hidden');
       return;
@@ -1083,55 +765,15 @@ function attachEventListeners() {
 
     closeOwnerPinModal();
     isOwnerUnlocked = true;
-    updateOwnerRibbonUI();
+    updateOwnerStatusUI();
     showView('owner');
     void loadSavedRows();
-  });
-
-  forgotPinBtn.addEventListener('click', async () => {
-    forgotPinBtn.disabled = true;
-    forgotPinBtn.textContent = 'Verifying...';
-    pinError.classList.add('hidden');
-    try {
-      const res = await signInWithGooglePopup();
-      if (
-        currentUser &&
-        currentUser.email &&
-        res.user.email &&
-        res.user.email.toLowerCase() !== currentUser.email.toLowerCase()
-      ) {
-        pinError.textContent =
-          'Google verification failed. Please sign in with the owner Gmail account.';
-        pinError.classList.remove('hidden');
-        return;
-      }
-      window.localStorage.removeItem(
-        getOwnerPinStorageKey(currentUser && currentUser.email)
-      );
-      openOwnerPinModal();
-    } catch {
-      pinError.textContent = 'Could not verify with Google. Please try again.';
-      pinError.classList.remove('hidden');
-    } finally {
-      forgotPinBtn.disabled = false;
-      forgotPinBtn.textContent = 'Forgot PIN?';
-    }
   });
 
   // Owner Panel Actions
   lockBackBtn.addEventListener('click', () => {
     isOwnerUnlocked = false;
     showView('parent');
-  });
-
-  signoutBtn.addEventListener('click', async () => {
-    if (auth) await auth.signOut();
-    cachedAccessToken = null;
-    currentUser = null;
-    connectedSheet = null;
-    savedRows = [];
-    isOwnerUnlocked = false;
-    showView('auth');
   });
 
   recordsSearchInput.addEventListener('input', renderRecordsTable);
@@ -1148,147 +790,52 @@ function attachEventListeners() {
   openSheetSettingsBtn.addEventListener('click', openSheetModal);
   closeSheetModalBtn.addEventListener('click', closeSheetModal);
 
-  linkSheetForm.addEventListener('submit', (e) => {
+  copyAppsScriptBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(APPS_SCRIPT_TEMPLATE);
+      copyScriptFeedback.classList.remove('hidden');
+      window.setTimeout(() => copyScriptFeedback.classList.add('hidden'), 2500);
+    } catch {
+      sheetModalError.textContent = 'Clipboard permission blocked. Please copy manually.';
+      sheetModalError.classList.remove('hidden');
+    }
+  });
+
+  webhookForm.addEventListener('submit', (e) => {
     e.preventDefault();
     sheetModalError.classList.add('hidden');
-    const val = sheetUrlInput.value.trim();
-    if (!val) {
+    const url = webhookUrlInput.value.trim();
+    if (!url || !url.startsWith('https://script.google.com/')) {
       sheetModalError.textContent =
-        'Please paste a Google Sheet link or spreadsheet ID.';
+        'Please enter a valid Google Apps Script Web App URL starting with https://script.google.com/';
       sheetModalError.classList.remove('hidden');
       return;
     }
-    pendingSheetAction = { type: 'link', value: val };
-    sheetConfirmText.textContent =
-      'This will switch the destination to your selected Google Sheet. If the first row of that sheet is empty, the enquiry column headers will be added automatically.';
-    sheetControlsBox.classList.add('hidden');
-    sheetConfirmBox.classList.remove('hidden');
+    window.localStorage.setItem(STORAGE_KEYS.webhookUrl, url);
+    updateOwnerStatusUI();
+    closeSheetModal();
+    void loadSavedRows();
   });
 
-  createNewSheetBtn.addEventListener('click', () => {
-    sheetModalError.classList.add('hidden');
-    pendingSheetAction = { type: 'create' };
-    sheetConfirmText.textContent =
-      'This will create a new spreadsheet named "R.K. Bansal International School - Enquiries 2027-28" in your Google Drive and set it as the destination for future form submissions.';
-    sheetControlsBox.classList.add('hidden');
-    sheetConfirmBox.classList.remove('hidden');
-  });
-
-  sheetConfirmCancel.addEventListener('click', () => {
-    pendingSheetAction = null;
-    sheetConfirmBox.classList.add('hidden');
-    sheetControlsBox.classList.remove('hidden');
-  });
-
-  sheetConfirmOk.addEventListener('click', async () => {
-    if (!pendingSheetAction) return;
-    if (!cachedAccessToken) {
-      sheetModalError.textContent =
-        'Google session expired. Please reconnect first.';
-      sheetModalError.classList.remove('hidden');
-      return;
+  sheetLinkSaveForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const sheetUrl = ownerSheetUrlInput.value.trim();
+    if (sheetUrl) {
+      window.localStorage.setItem(STORAGE_KEYS.sheetUrl, sheetUrl);
+    } else {
+      window.localStorage.removeItem(STORAGE_KEYS.sheetUrl);
     }
-
-    sheetConfirmOk.disabled = true;
-    sheetConfirmOk.textContent = 'Working...';
-    sheetModalError.classList.add('hidden');
-
-    try {
-      if (pendingSheetAction.type === 'link') {
-        const spreadsheetId = extractSpreadsheetId(pendingSheetAction.value);
-        if (!spreadsheetId) {
-          throw new Error('Invalid Google Sheet URL or spreadsheet ID.');
-        }
-        const info = await getSpreadsheetMetadata(cachedAccessToken, spreadsheetId);
-        const isEmpty = await checkFirstRowIsEmpty(
-          cachedAccessToken,
-          info.spreadsheetId,
-          info.sheetTitle
-        );
-        if (isEmpty) {
-          await writeHeaderRow(cachedAccessToken, info.spreadsheetId, info.sheetTitle);
-        }
-        connectedSheet = info;
-        sheetUrlInput.value = '';
-      } else {
-        connectedSheet = await createEnquirySheet(cachedAccessToken);
-      }
-
-      window.localStorage.setItem(
-        getSheetStorageKey(currentUser && currentUser.email),
-        connectedSheet.spreadsheetId
-      );
-      updateOwnerRibbonUI();
-      closeSheetModal();
-      void loadSavedRows();
-    } catch (err) {
-      sheetModalError.textContent =
-        err instanceof Error
-          ? err.message
-          : 'Unable to update connected Google Sheet.';
-      sheetModalError.classList.remove('hidden');
-      sheetConfirmBox.classList.add('hidden');
-      sheetControlsBox.classList.remove('hidden');
-      pendingSheetAction = null;
-    } finally {
-      sheetConfirmOk.disabled = false;
-      sheetConfirmOk.textContent = 'Confirm';
-    }
+    updateOwnerStatusUI();
+    closeSheetModal();
   });
 }
 
-async function boot() {
+function boot() {
   renderSchoolCrests();
   updateLiveDateTime();
   window.setInterval(updateLiveDateTime, 15000);
   attachEventListeners();
-
-  try {
-    const configRes = await fetch('./firebase-applet-config.json');
-    if (!configRes.ok) {
-      throw new Error('Missing firebase-applet-config.json');
-    }
-    const firebaseConfig = await configRes.json();
-
-    const appModule = await import(
-      /* @vite-ignore */ `${FIREBASE_SDK_BASE}/firebase-app.js`
-    );
-    firebaseAuthLib = await import(
-      /* @vite-ignore */ `${FIREBASE_SDK_BASE}/firebase-auth.js`
-    );
-
-    const app =
-      appModule.getApps().length > 0
-        ? appModule.getApp()
-        : appModule.initializeApp(firebaseConfig);
-    auth = firebaseAuthLib.getAuth(app);
-
-    provider = new firebaseAuthLib.GoogleAuthProvider();
-    SCOPES.forEach((scope) => provider.addScope(scope));
-    provider.setCustomParameters({ prompt: 'select_account' });
-
-    firebaseAuthLib.onAuthStateChanged(auth, (user) => {
-      if (user && cachedAccessToken) {
-        currentUser = user;
-        showView(isOwnerUnlocked ? 'owner' : 'parent');
-        void initializeSheetForUser(cachedAccessToken, user.email);
-      } else if (!isSigningIn) {
-        cachedAccessToken = null;
-        currentUser = null;
-        connectedSheet = null;
-        savedRows = [];
-        isOwnerUnlocked = false;
-        showView('auth');
-      }
-    });
-  } catch (err) {
-    showView('auth');
-    authNotice.textContent =
-      err instanceof Error
-        ? err.message
-        : 'Unable to initialize Google authentication.';
-    authNotice.classList.remove('hidden');
-  }
+  showView('parent');
 }
 
-void boot();
+boot();
